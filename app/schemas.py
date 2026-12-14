@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 MAX_ID = 2**63 - 1
@@ -42,3 +43,43 @@ class Pagination(BaseModel):
 class ResourcePage(BaseModel):
     data: list[ResourceResponse]
     pagination: Pagination
+
+
+BookingStatus = Literal["pending", "confirmed", "cancelled"]
+
+
+class CreateBooking(BaseModel):
+    resource_id: int = Field(ge=1, le=MAX_ID, strict=True)
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+    comment: str | None = Field(default=None, max_length=500)
+
+
+class BookingResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    resource_id: int
+    user_id: int
+    starts_at: datetime
+    ends_at: datetime
+    status: BookingStatus
+    comment: str | None
+    created_at: datetime
+    calendar_data_stale: bool
+
+
+class BookingPage(BaseModel):
+    data: list[BookingResponse]
+    pagination: Pagination
+
+
+class AvailabilitySlot(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+
+
+class AvailabilityResponse(BaseModel):
+    resource_id: int
+    date: date
+    slots: list[AvailabilitySlot]
