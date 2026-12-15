@@ -1,5 +1,29 @@
 # Итоговый проект: сервис бронирования переговорок
 
+## Запуск решения
+
+```bash
+docker compose up -d --build --wait
+python -m pip install -r requirements-starter.txt
+python -m pytest tests/acceptance tests/project -q
+```
+
+API доступен на `http://localhost:8000/api/v1`, Swagger на `http://localhost:8000/docs`. При старте применяются миграции и создаются три учебных пользователя из задания. Заглушка календаря доступна на порту 9000. Для проверки со своим или реальным календарём задайте `CALENDAR_BASE_URL` и пересоздайте контейнер API.
+
+Для запуска без Docker установите зависимости из `requirements.txt` и `requirements-starter.txt`, задайте `DATABASE_URL` в формате `postgresql+asyncpg://...` и `CALENDAR_BASE_URL`. Понадобится пустая PostgreSQL и право на установку расширения `btree_gist`. В отдельных терминалах примените миграции и поднимите процессы.
+
+```bash
+python -m alembic upgrade head
+python -m app.seed
+python -m uvicorn stub_calendar.main:app --port 9000
+# В другом терминале, с CALENDAR_BASE_URL=http://127.0.0.1:9000
+python -m uvicorn app.main:app --port 8000
+```
+
+Чтобы добавить оборудование, получите административный токен через `POST /auth/token`, создайте переговорку и отправьте её идентификатор и вид оборудования в `POST /equipment`. Сотрудник может посмотреть оснащение комнаты через `GET /equipment?resource_id=1` и подобрать переговорки с проектором через `GET /equipment/rooms?kind=projector`. Повторное добавление того же вида возвращает `409 EQUIPMENT_EXISTS`.
+
+## Условие проекта
+
 Нужно реализовать backend-сервис по готовому контракту, добавить к нему индивидуальное расширение, заполнить файл `DECISIONS.md`. В этом файле несколько разделов, которые нужно использовать для разработки проекта.
 
 ### Бизнес-требования

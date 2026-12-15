@@ -1,0 +1,53 @@
+services:
+  db:
+    image: postgres:17.6-bookworm
+    environment:
+      POSTGRES_DB: meeting_rooms
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "meeting_rooms"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  calendar:
+    build: .
+    entrypoint: ["uvicorn", "stub_calendar.main:app", "--host", "0.0.0.0", "--port", "9000"]
+    ports:
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:9000/control/mode', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres@db:5432/meeting_rooms
+      CALENDAR_BASE_URL: ${CALENDAR_BASE_URL:-http://calendar:9000}
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-true}
+      EXPIRATION_INTERVAL: ${EXPIRATION_INTERVAL:-10}
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks: [default, database]
+    depends_on:
+      db:
+        condition: service_healthy
+      calendar:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  pgdata:
