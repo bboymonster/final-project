@@ -10,6 +10,8 @@ python -m pytest tests/acceptance tests/project -q
 
 API доступен на `http://localhost:8000/api/v1`, Swagger на `http://localhost:8000/docs`. При старте применяются миграции и создаются три учебных пользователя из задания. Заглушка календаря доступна на порту 9000. Для проверки со своим или реальным календарём задайте `CALENDAR_BASE_URL` и пересоздайте контейнер API.
 
+Если порты 8000 или 9000 заняты, задайте `APP_PORT` и `CALENDAR_PORT` перед запуском Compose. Для тестов укажите соответствующие адреса через `BASE_URL` и `CALENDAR_STUB_URL`.
+
 Для запуска без Docker установите зависимости из `requirements.txt` и `requirements-starter.txt`, задайте `DATABASE_URL` в формате `postgresql+asyncpg://...` и `CALENDAR_BASE_URL`. Понадобится пустая PostgreSQL и право на установку расширения `btree_gist`. В отдельных терминалах примените миграции и поднимите процессы.
 
 ```bash
