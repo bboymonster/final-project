@@ -61,3 +61,16 @@ class Booking(Base):
     calendar_data_stale: Mapped[bool]
     idempotency_key: Mapped[UUID]
     original_response: Mapped[dict] = mapped_column(JSON)
+
+
+class Equipment(Base):
+    __tablename__ = "equipment"
+    __table_args__ = (
+        UniqueConstraint("resource_id", "kind", name="uq_equipment_room_kind"),
+        CheckConstraint("kind IN ('projector', 'board', 'video')", name="ck_equipment_kind"),
+        Index("ix_equipment_kind_room", "kind", "resource_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    resource_id: Mapped[int] = mapped_column(ForeignKey("resources.id"))
+    kind: Mapped[str] = mapped_column(String(20))
