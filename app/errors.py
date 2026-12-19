@@ -1,20 +1,18 @@
-import logging
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException
 
 
-class Problem(Exception):
+class AppError(Exception):
     def __init__(self, code: str, message: str, details: list | None = None):
         super().__init__(message)
         self.code = code
         self.details = details or []
 
 
-CODES = {
+ERROR_STATUS = {
     "INVALID_REQUEST": 400,
     "UNAUTHORIZED": 401,
     "FORBIDDEN": 403,
@@ -25,67 +23,67 @@ CODES = {
     "IDEMPOTENCY_MISMATCH": 409,
     "INVALID_STATE": 409,
     "EQUIPMENT_EXISTS": 409,
-    "VALIDATION_ERROR": 422,
     "NON_WORKING_DAY": 422,
+    "VALIDATION_ERROR": 422,
 }
 
-ISSUES = {
+
+ISSUE_NAMES = {
     "missing": "required",
     "greater_than_equal": "minimum",
     "less_than_equal": "maximum",
     "string_too_short": "minimum",
     "string_too_long": "maximum",
     "literal_error": "enum",
+    "int_parsing": "format",
+    "datetime_parsing": "format",
 }
 
 
-def response(code: str, message: str, details: list, status_code: int) -> JSONResponse:
+def error_response(code: str, message: str, details: list, status_code: int):
     headers = {"WWW-Authenticate": "Bearer"} if status_code == 401 else None
     return JSONResponse(
         status_code=status_code,
         headers=headers,
-        content={"error": {
-            "code": code,
-            "message": message,
-            "details": details,
-            "request_id": uuid4().hex,
-        }},
+        content={
+            "error": {
+                "code": code,
+                "message": message,
+                "details": details,
+                "request_id": uuid4().hex,
+            }
+        },
     )
 
 
-async def domain_error(request: Request, error: Problem):
-    return response(error.code, str(error), error.details, CODES[error.code])
+def add_error_handlers(app: FastAPI):
+    @app.exception_handler(AppError)
+    async def app_error_handler(request: Request, error: AppError):
+        status_code = ERROR_STATUS.get(error.code, 400)
+        return error_response(error.code, str(error), error.details, status_code)
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_handler(request: Request, error: RequestValidationError):
+        details = []
+        for item in error.errors():
+            field_parts = item.get("loc", ())[1:]
+            field = ".".join(str(part) for part in field_parts)
+            details.append(
+                {
+                    "field": field,
+                    "issue": ISSUE_NAMES.get(item.get("type"), "format"),
+                    "message": item.get("msg", "Некорректное значение"),
+                }
+            )
+        return error_response(
+            "VALIDATION_ERROR", "Некорректные данные запроса", details, 422
+        )
 
-async def validation_error(request: Request, error: RequestValidationError):
-    details = []
-    for item in error.errors():
-        field = ""
-        for part in item["loc"][1:]:
-            if isinstance(part, int):
-                field += f"[{part}]"
-            else:
-                field = f"{field}.{part}" if field else part
-        details.append({
-            "field": field,
-            "issue": ISSUES.get(item["type"], "format"),
-            "message": "Проверьте значение поля",
-        })
-    return response("VALIDATION_ERROR", "Некорректные данные запроса", details, 422)
+    @app.exception_handler(Exception)
+    async def unknown_error_handler(request: Request, error: Exception):
+        import logging
 
-
-async def http_error(request: Request, error: HTTPException):
-    code = "NOT_FOUND" if error.status_code == 404 else "INVALID_REQUEST"
-    return response(code, str(error.detail), [], error.status_code)
-
-
-async def internal_error(request: Request, error: Exception):
-    logging.getLogger(__name__).error("Ошибка при обработке запроса", exc_info=error)
-    return response("INTERNAL_ERROR", "Внутренняя ошибка сервиса", [], 500)
-
-
-def add_handlers(app: FastAPI):
-    app.add_exception_handler(Problem, domain_error)
-    app.add_exception_handler(RequestValidationError, validation_error)
-    app.add_exception_handler(HTTPException, http_error)
-    app.add_exception_handler(Exception, internal_error)
+        logging.getLogger(__name__).exception("Ошибка при обработке запроса")
+        return error_response(
+            "INTERNAL_ERROR", "Внутренняя ошибка сервера", [], 500
+        )

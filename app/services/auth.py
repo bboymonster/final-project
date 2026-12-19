@@ -4,50 +4,62 @@ import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from app.errors import Problem
-from app.models import Token, User
-from app.repositories import auth
+from app.errors import AppError
+from app.models import AccessToken
+from app.repositories import users
 
 
-def hash_password(password: str, salt: bytes | None = None) -> str:
-    salt = salt if salt is not None else secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1, dklen=32)
-    return salt.hex() + ":" + digest.hex()
+def make_password_hash(password: str, salt: bytes | None = None) -> str:
+    if salt is None:
+        salt = secrets.token_bytes(16)
+    password_hash = hashlib.scrypt(
+        password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32
+    )
+    return salt.hex() + ":" + password_hash.hex()
 
 
-def token_digest(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+def get_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 class AuthService:
     def __init__(self, sessions):
         self.sessions = sessions
 
-    async def issue(self, username: str, password: str) -> str:
+    async def login(self, username: str, password: str) -> str:
         async with self.sessions.begin() as session:
-            user = await auth.by_username(session, username)
-            if user:
-                salt = bytes.fromhex(user.password_hash.split(":")[0])
-                candidate = await asyncio.to_thread(hash_password, password, salt)
-                if hmac.compare_digest(candidate, user.password_hash):
-                    token = secrets.token_urlsafe(32)
-                    session.add(Token(
-                        digest=token_digest(token),
-                        user_id=user.id,
-                        expires_at=datetime.now(UTC) + timedelta(hours=8),
-                    ))
-                    return token
-        raise Problem("UNAUTHORIZED", "Неверный логин или пароль")
+            user = await users.find_by_username(session, username)
+            if user is None:
+                raise AppError("UNAUTHORIZED", "Неверный логин или пароль")
 
-    async def identify(self, token: str | None) -> User:
-        if token:
-            async with self.sessions() as session:
-                user = await auth.user_with_token(session, token_digest(token))
-                if user:
-                    return user
-        raise Problem("UNAUTHORIZED", "Требуется действующий токен")
+            salt_text, saved_hash = user.password_hash.split(":", 1)
+            candidate = await asyncio.to_thread(
+                make_password_hash, password, bytes.fromhex(salt_text)
+            )
+            if not hmac.compare_digest(candidate.split(":", 1)[1], saved_hash):
+                raise AppError("UNAUTHORIZED", "Неверный логин или пароль")
+
+            token = secrets.token_urlsafe(32)
+            session.add(
+                AccessToken(
+                    digest=get_token_hash(token),
+                    user_id=user.id,
+                    expires_at=datetime.now(UTC) + timedelta(hours=8),
+                )
+            )
+            return token
+
+    async def get_user(self, token: str | None):
+        if not token:
+            raise AppError("UNAUTHORIZED", "Требуется действующий токен")
+
+        async with self.sessions() as session:
+            user = await users.find_by_token(session, get_token_hash(token))
+            if user is None:
+                raise AppError("UNAUTHORIZED", "Требуется действующий токен")
+            return user
 
 
-def require_admin(user: User):
+def check_admin(user):
     if user.role != "admin":
-        raise Problem("FORBIDDEN", "Операция доступна только администратору")
+        raise AppError("FORBIDDEN", "Операция доступна только администратору")

@@ -1,29 +1,48 @@
 import asyncio
 
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import select
 
 from app.config import Settings
-from app.models import User
-from app.services.auth import hash_password
+from app.database import make_database
+from app.models import Resource, User
+from app.services.auth import make_password_hash
 
 
-async def main():
-    engine = create_async_engine(Settings().database_url)
-    sessions = async_sessionmaker(engine)
-    try:
-        async with sessions.begin() as session:
-            for username in ("alice", "bob", "admin"):
-                password_hash = await asyncio.to_thread(hash_password, f"{username}-secret")
-                statement = insert(User).values(
-                    username=username,
-                    password_hash=password_hash,
-                    role="admin" if username == "admin" else "employee",
+DEMO_USERS = [
+    ("alice", "alice-secret", "employee"),
+    ("bob", "bob-secret", "employee"),
+    ("admin", "admin-secret", "admin"),
+]
+
+
+async def seed():
+    settings = Settings()
+    engine, sessions = make_database(settings.database_url)
+    async with sessions.begin() as session:
+        for username, password, role in DEMO_USERS:
+            existing = await session.scalar(
+                select(User).where(User.username == username)
+            )
+            if existing is None:
+                session.add(
+                    User(
+                        username=username,
+                        password_hash=make_password_hash(password),
+                        role=role,
+                    )
                 )
-                await session.execute(statement.on_conflict_do_nothing(index_elements=["username"]))
-    finally:
-        await engine.dispose()
+
+        # Пара комнат нужна, чтобы после запуска было с чем работать в Swagger.
+        room_count = await session.scalar(select(Resource.id).limit(1))
+        if room_count is None:
+            session.add_all(
+                [
+                    Resource(name="Малая переговорка", capacity=4, is_active=True),
+                    Resource(name="Большая переговорка", capacity=10, is_active=True),
+                ]
+            )
+    await engine.dispose()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(seed())

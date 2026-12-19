@@ -1,57 +1,61 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
-from functools import lru_cache
 from pathlib import Path
 
 import httpx
 import yaml
-
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import Settings
-from app.errors import add_handlers
+from app.database import make_database
+from app.errors import add_error_handlers
 from app.routers import auth, bookings, equipment, resources
 from app.services.auth import AuthService
 from app.services.bookings import BookingService
-from app.services.calendar import Calendar
+from app.services.calendar import WorkCalendar
 from app.services.equipment import EquipmentService
 from app.services.resources import ResourceService
 
 
-@lru_cache(maxsize=1)
-def openapi_contract():
-    path = Path(__file__).resolve().parents[1] / "openapi.yaml"
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+def load_openapi_file():
+    file_path = Path(__file__).resolve().parent.parent / "openapi.yaml"
+    with file_path.open("r", encoding="utf-8") as file:
+        return yaml.safe_load(file)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None):
     settings = settings or Settings()
 
     @asynccontextmanager
-    async def lifespan(app):
-        engine = create_async_engine(settings.database_url, pool_pre_ping=True)
-        sessions = async_sessionmaker(engine, expire_on_commit=False)
-        app.state.auth = AuthService(sessions)
-        app.state.resources = ResourceService(sessions)
-        app.state.equipment = EquipmentService(sessions)
-        try:
-            timeout = httpx.Timeout(0.7, connect=0.4)
-            async with httpx.AsyncClient(base_url=settings.calendar_base_url, timeout=timeout) as client:
-                app.state.bookings = BookingService(sessions, Calendar(client))
-                expiration = asyncio.create_task(app.state.bookings.expiration_loop(settings.expiration_interval))
-                try:
-                    yield
-                finally:
-                    expiration.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await expiration
-        finally:
-            await engine.dispose()
+    async def lifespan(app: FastAPI):
+        engine, sessions = make_database(settings.database_url)
+        timeout = httpx.Timeout(1.2, connect=0.5)
+
+        async with httpx.AsyncClient(
+            base_url=settings.calendar_base_url.rstrip("/") + "/",
+            timeout=timeout,
+        ) as calendar_client:
+            calendar = WorkCalendar(calendar_client)
+
+            app.state.auth_service = AuthService(sessions)
+            app.state.resource_service = ResourceService(sessions)
+            app.state.equipment_service = EquipmentService(sessions)
+            app.state.booking_service = BookingService(sessions, calendar)
+
+            expiration_task = asyncio.create_task(
+                app.state.booking_service.expiration_loop(settings.expiration_interval)
+            )
+            try:
+                yield
+            finally:
+                expiration_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await expiration_task
+                await engine.dispose()
 
     app = FastAPI(title="Meeting Room Booking API", lifespan=lifespan)
-    app.openapi = openapi_contract
-    add_handlers(app)
+    app.openapi = load_openapi_file
+    add_error_handlers(app)
 
     @app.get("/api/v1/health", operation_id="healthCheck")
     async def health():

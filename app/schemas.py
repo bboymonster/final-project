@@ -4,9 +4,6 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
-MAX_ID = 2**63 - 1
-
-
 class TokenRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=128)
@@ -49,7 +46,7 @@ BookingStatus = Literal["pending", "confirmed", "cancelled"]
 
 
 class CreateBooking(BaseModel):
-    resource_id: int = Field(ge=1, le=MAX_ID, strict=True)
+    resource_id: int = Field(ge=1, strict=True)
     starts_at: AwareDatetime
     ends_at: AwareDatetime
     comment: str | None = Field(default=None, max_length=500)
@@ -66,7 +63,7 @@ class BookingResponse(BaseModel):
     status: BookingStatus
     comment: str | None
     created_at: datetime
-    calendar_data_stale: bool
+    calendar_data_stale: bool = False
 
 
 class BookingPage(BaseModel):
@@ -89,7 +86,7 @@ EquipmentKind = Literal["projector", "board", "video"]
 
 
 class CreateEquipment(BaseModel):
-    resource_id: int = Field(ge=1, le=MAX_ID, strict=True)
+    resource_id: int = Field(ge=1, strict=True)
     kind: EquipmentKind
 
 

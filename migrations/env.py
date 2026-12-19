@@ -1,34 +1,38 @@
 import asyncio
 
 from alembic import context
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import pool
+from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.config import Settings
 from app.models import Base
 
+config = context.config
+settings = Settings()
+config.set_main_option("sqlalchemy.url", settings.database_url)
+target_metadata = Base.metadata
 
-def migrate(connection):
-    context.configure(connection=connection, target_metadata=Base.metadata)
+
+def run_migrations(connection):
+    context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
         context.run_migrations()
 
 
-async def main():
-    engine = create_async_engine(Settings().database_url)
-    try:
-        async with engine.connect() as connection:
-            await connection.run_sync(migrate)
-    finally:
-        await engine.dispose()
+async def run_async_migrations():
+    connectable = async_engine_from_config(
+        config.get_section(config.config_ini_section),
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+    async with connectable.connect() as connection:
+        await connection.run_sync(run_migrations)
+    await connectable.dispose()
 
 
 if context.is_offline_mode():
-    context.configure(
-        url=Settings().database_url,
-        target_metadata=Base.metadata,
-        literal_binds=True,
-    )
+    context.configure(url=settings.database_url, target_metadata=target_metadata, literal_binds=True)
     with context.begin_transaction():
         context.run_migrations()
 else:
-    asyncio.run(main())
+    asyncio.run(run_async_migrations())
